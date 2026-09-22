@@ -67,7 +67,7 @@ Mechanics verified against `superpowers/6.3.0/hooks/` (a working implementation 
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "startup|clear|compact",
+        "matcher": "startup|resume|clear|compact|fork",
         "hooks": [
           {
             "type": "command",
@@ -82,17 +82,38 @@ Mechanics verified against `superpowers/6.3.0/hooks/` (a working implementation 
 }
 ```
 
-`hooks/session-start` reads `skills/codex-duo/CHARTER.md`, JSON-escapes it, and emits
+**All five matcher values are required.** superpowers uses only `startup|clear|compact`;
+copying that leaves `--resume` / `--continue` and forked sessions without a charter, which an
+always-on skill cannot afford.
+
+`hooks/session-start` reads the JSON object the harness supplies on **stdin** — which carries
+`session_id` and `scratchpad_dir` (v2.1.257+) — probes for `codex`, reads
+`skills/codex-duo/CHARTER.md`, substitutes the resolved state path into it, JSON-escapes the
+result, and emits
 `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "..."}}`.
 
-Constraints that are not stylistic — each one is a recorded failure mode:
+**Emit only `hookSpecificOutput`.** superpowers branches three ways (Cursor
+`additional_context`, Claude Code `hookSpecificOutput`, SDK-standard top-level
+`additionalContext`) because it also ships to Cursor and Copilot CLI. forte is a Claude Code
+plugin; copying the branching imports untested paths and breaks the first verification step.
 
-- **The script filename carries no extension.** Claude Code's Windows command detection
-  prepends `bash` to any command containing `.sh`, which breaks the invocation.
-- **`run-hook.cmd` is required on Windows.** It is a cmd/sh polyglot that locates Git Bash.
-  The development host is Windows 11.
-- **Use `printf`, not a heredoc**, to emit the JSON. Bash 5.3+ has a heredoc hang
-  (superpowers issue #571).
+Implementation constraints:
+
+- **Probe `command -v codex` first. If it is missing, emit nothing.** A persona that cannot
+  exist is better never introduced than introduced and then retracted. This deletes the whole
+  "codex absent" failure path rather than handling it.
+- **Extensionless filename** — carried over from superpowers as a convention. Its stated
+  rationale (Windows command detection prepending `bash` to any command containing `.sh`) is
+  **undocumented and unverified**, and moot under an explicit `"shell": "bash"`. Keep the
+  convention; do not present it as a known failure mode.
+- **`run-hook.cmd`** — with `"shell": "bash"` set and Git Bash present, bash executes the
+  polyglot's *Unix* branch and the batch block is unreachable. Its real value is the silent
+  `exit /b 0` in the documented fallback where Git Bash is absent on Windows and the harness
+  uses powershell. Keep it for that, or point `command` straight at `hooks/session-start`.
+- **Use `printf`, not an *expanding* heredoc**, to emit the JSON. The bash 5.3+ hang affects
+  heredocs performing variable expansion above roughly 512 bytes (superpowers issue #571). A
+  *quoted* heredoc performs no expansion and is unaffected — which is why `codex-engine`'s
+  `<<'PROMPT_EOF'` block is not implicated by this rule.
 - **Escape with bash parameter substitution**, not a character loop: backslash, double quote,
   newline, CR, tab, in that order.
 - **Exit 0 on every path.** If `CHARTER.md` cannot be read, emit nothing and exit 0. A broken
@@ -104,8 +125,13 @@ The script also prunes state directories older than 7 days (see State File).
 
 `CHARTER.md` is injected into **every** session, so it is capped at **60 lines**. It
 contains only: the persona definition, the two modes, the gate table, the trigger table, the
-suppression rules, the budget rule, the state-file recovery rule, and the instruction to read
-`skills/codex-duo/SKILL.md` before the first fire of a session.
+suppression rules, the budget rule, the hook-supplied state path, and the instruction to
+invoke `forte:codex-duo` via the Skill tool before the first fire of a session.
+
+**The charter must not name a repository-relative path.** `skills/codex-duo/SKILL.md` does not
+resolve, because the skill runs in arbitrary working directories, and `${CLAUDE_PLUGIN_ROOT}`
+is documented as changing when a copied marketplace plugin updates. Naming the skill instead
+of a path removes the problem entirely.
 
 `SKILL.md` carries everything that is only needed once the persona actually fires: full
 prompts, `codex-engine` parameters, the state template and its update rules, the output
@@ -119,6 +145,13 @@ If you were dispatched as a subagent, ignore this charter entirely. The second p
 belongs to the main session only.
 </SUBAGENT-STOP>
 ```
+
+**Ordinary subagents never receive this charter.** A non-fork subagent starts with an isolated
+context whose initial contents (the CLAUDE.md hierarchy, a git snapshot, preloaded skill
+frontmatter, a sibling roster) do not include SessionStart `additionalContext`. D5's "inert in
+subagents" is therefore free rather than achieved. The clause is load-bearing only for
+**forks** (`context: fork`, `/subtask`), which inherit the parent conversation verbatim — and
+which the corrected matcher now also covers.
 
 ### Codex invocation
 
@@ -136,6 +169,18 @@ CONSULT is synchronous, so its latency is user-facing; low effort, scope restric
 `project_doc_max_bytes=0` are all wanted.
 
 The resolved-configuration line required by `codex-engine` is displayed before every wait.
+
+**`{SCOPE}` is mandatory for both modes.** At `light` with an empty scope the engine appends
+"Do not explore the repository beyond what this prompt already contains", while both prompts
+demand `file:line` grounding — a direct contradiction, and the common case for T1, which fires
+on design questions where Claude has located no paths yet. If Claude has no scope to supply, it
+locates one before firing or drops the grounding demand from that call.
+
+**The 900s ceiling is inherited, not chosen, and is wrong here.** `codex-engine` fixes it
+"uniform across every skill" for opt-in, document-scoped reviews where the user accepted the
+wait. An always-on gate that can freeze an interactive session for 15 minutes — with "ask the
+user nothing while waiting" in force — will be switched off after its first occurrence, which
+defeats D1. See Unverified Assumptions #1.
 
 ## Firing Model
 
@@ -294,6 +339,10 @@ Output exactly:
 {only when Verdict is flawed; otherwise omit this section entirely}
 ```
 
+`{session_language}` resolves to the language the user is writing in, as observed in the
+current conversation; when that is unclear, English. It is substituted by Claude when building
+the prompt, not by the hook.
+
 `Answer in {session_language}` removes the translation step. A translated objection is a
 summarised objection, and summarisation is where inconvenient findings lose their edge.
 
@@ -304,21 +353,23 @@ every time, and a critic that always finds something is noise rather than scruti
 
 ### Location
 
-Preferred: the session scratchpad directory provided by the harness, at `forte-duo/DUO.md`.
-It is session-scoped by construction, so no session id needs to be synthesised.
-
-Fallback: `${TMPDIR:-/tmp}/forte-duo/{session-id}/DUO.md`, where `{session-id}` is generated
-on first fire.
+The SessionStart hook reads `scratchpad_dir` and `session_id` from its stdin JSON, creates
+`{scratchpad_dir}/forte-duo/`, and substitutes the absolute path of `DUO.md` into the charter
+text it emits. Pre-2.1.257 clients fall back to `${TMPDIR:-/tmp}/forte-duo/{session_id}/`.
 
 Never inside the repository. This skill runs everywhere, including repositories the user does
 not own, so it may not create paths, touch `.gitignore`, or write to `.git/info/exclude`.
 
-**Recovery after compaction:** the hook re-injects the charter but the remembered path is gone
-from context. On the first fire after an injection, glob for `forte-duo/**/DUO.md` under the
-scratchpad and temp roots and adopt the most recently modified file **if it is less than 4
-hours old**; otherwise start a new one.
+**Recovery after compaction is an identity, not a heuristic.** The hook re-fires on compaction,
+so the re-injected charter carries the correct absolute path every time. No session id is
+synthesised, nothing is globbed, and there is no time window to tune. The earlier draft's
+4-hour glob both mis-adopted (two sessions in one repository within four hours) and
+mis-rejected (a session longer than four hours).
 
-**Pruning:** `hooks/session-start` deletes `forte-duo` state directories older than 7 days.
+**Pruning:** the hook deletes `forte-duo` state directories older than 7 days. The delete MUST
+refuse to run when its root resolves to an empty or unset value, and MUST NOT follow symlinks.
+This guard is not optional: the prune runs at every session start in every repository, and
+forte's own precedent requires a resolved-path check before any `rm -rf`.
 
 ### Template
 
@@ -340,21 +391,21 @@ hours old**; otherwise start a new one.
 
 ## Evidence
 - {file:line} — {fact}
-
-## Fire Log
-| rev | gate/trigger | mode | outcome |
-|-----|--------------|------|---------|
 ```
+
+There is deliberately no fire log. The `codex-engine` ledger already carries a timestamped
+record of every run, and two independent records of the same events would need a reconciliation
+rule that buys nothing.
 
 ### Update rules
 
 - Before launch: write the question and Claude's provisional position.
 - After read-back: Codex's position into Standing Positions; objections into Unresolved
-  Objections; facts into Evidence; one Fire Log row.
+  Objections; facts into Evidence. The fire itself goes only to the `codex-engine` ledger.
 - Resolving an objection **moves** it from Unresolved Objections into Decisions Taken.
   Deleting it silently is forbidden.
 - Overruling Codex sets `claude-overruled` with a reason. Silence is forbidden.
-- 150-line cap. When exceeded, compress old Fire Log rows and `agreed` Standing Positions.
+- 150-line cap. When exceeded, compress `agreed` Standing Positions and old Evidence rows.
   **Unresolved Objections are never compressed.**
 - At the end of a turn, if Unresolved Objections is non-empty, the user's final response
   carries a one-line note that objections remain outstanding.
@@ -381,8 +432,8 @@ Manufacturing consensus is forbidden. A split opinion is presented as split.
 
 | Situation | Action |
 |---|---|
-| `codex` absent (sentinel `127`) | One line: `⚠ Codex unavailable — continuing alone`. **No further fires this session** (re-hitting 127 is pure waste). |
-| Usage limit | One line, with the reset time when the log carries one. **No further fires this session.** Recorded in state. |
+| `codex` absent | Handled at the hook, not here: `command -v codex` fails, no charter is emitted, and the persona is never introduced. There is no in-session 127 path. |
+| Usage limit | One line, with the reset time when the log carries one. **No further fires this session** — recorded in a marker file beside the state file, because a decision held only in conversation context does not survive the compaction that re-injects the charter. |
 | Other non-zero exit | Surface `CODEX_LOG` highlights; abandon **this fire only**. Retry at the next fire. |
 | 900s ceiling exceeded | `kill CODEX_PID`, continue, record `timeout` in state. |
 | Malformed output | Import what is readable, mark `(unstructured)`. |
@@ -397,6 +448,8 @@ A timeout or failure is never read as agreement. Every one of these rows writes 
   site tier table; add `duo-consult` and `duo-challenge`, both `light`. Remove the
   `trio-brainstorming` row from the degradation-path table; add `codex-duo` ("persona goes
   silent for the session; the task completes unassisted and the state file records why").
+  Additionally: amend the Wait Protocol to accept a **caller-supplied ceiling** in place of the
+  flat 900s, which was chosen for opt-in reviews and is unsuitable for an always-on gate.
 - `CLAUDE.md`: remove `trio-brainstorming` from the structure listing and the key-patterns
   section; add `codex-duo`; add an **Always-on skills** category, since the existing five
   (Codex-based, Agent Team, Orchestrator, Overlay, Local-runner) do not describe it.
@@ -407,16 +460,25 @@ A timeout or failure is never read as agreement. Every one of these rows writes 
 
 **Deterministic (hook):**
 
-- `bash hooks/session-start` emits valid JSON whose
-  `hookSpecificOutput.additionalContext` contains the charter.
+- `CLAUDE_PLUGIN_ROOT=<plugin> bash hooks/session-start` fed a stdin JSON object emits valid
+  JSON whose `hookSpecificOutput.additionalContext` contains the charter with the state path
+  substituted. The variable must be exported: without it the script cannot select the Claude
+  Code output shape.
 - The same via `hooks/run-hook.cmd session-start` on Windows.
+- With `codex` absent from `PATH`, the script emits nothing and exits 0.
 - With `CHARTER.md` unreadable, the script emits nothing and exits 0.
+- The prune refuses to run when its root resolves to an empty value.
 - `CHARTER.md` is at most 60 lines.
+- `claude plugin validate --strict` passes.
 
 **Behavioural acceptance criteria:**
 
-1. A fresh session shows the charter injected.
-2. No fire occurs inside a subagent.
+1. A fresh session shows the charter injected. The rigorous form is a `claude plugin eval`
+   case with `--ablation with-without`: the with-plugin arm shows `【Codex】` where the
+   baseline arm shows nothing. Grade on that marker, not on `tool_used: Skill` — the charter
+   arrives by hook injection and never triggers the Skill tool.
+2. No fire occurs inside a **fork**. Testing this against an ordinary subagent passes
+   vacuously, because an ordinary subagent never receives the charter at all.
 3. `FORTE_DUO=off` silences the persona completely.
 4. The budget stops the third fire in a turn and prints one line.
 5. G3 produces a real synchronous wait.
@@ -426,16 +488,33 @@ A timeout or failure is never read as agreement. Every one of these rows writes 
 
 Recorded rather than resolved; each is a task for the implementation plan.
 
-1. **`light`-tier latency is unmeasured.** Whether CONSULT's synchronous wait is tolerable
-   depends entirely on it. `codex-engine` records 3–9 minutes for medium/xhigh exploration
-   prompts; a low-effort, scope-restricted critique should be far faster, but that is an
-   inference. **Measure it as the first implementation task.** If the measured latency makes
-   synchronous CONSULT unusable, D2 must be revisited before the rest is built.
-2. **Charter propagation into subagents is unverified.** The subagent stop clause is modelled
-   on `using-superpowers`, whose presence suggests injection reaches subagents but does not
-   prove it.
-3. **`claude plugin eval` availability on this host is unconfirmed.**
-4. **The default budget of 2 per turn is a guess** and is expected to be tuned in use.
+1. **`light`-tier latency is unmeasured, and the wait ceiling is unchosen.** Whether CONSULT's
+   synchronous wait is tolerable depends entirely on the former. `codex-engine` records 3–9
+   minutes for medium/xhigh exploration prompts; a low-effort, scope-restricted critique should
+   be far faster, but that is an inference. **Measure it as the first implementation task, then
+   set a duo-specific ceiling** (60–180s is the expected range). A short ceiling degrading to
+   "continuing alone" is strictly better than a long one degrading to `FORTE_DUO=off`. If the
+   measured latency makes synchronous CONSULT unusable, D2 must be revisited before the rest is
+   built.
+2. **RESOLVED — the charter does not reach ordinary subagents.** A non-fork subagent starts
+   with an isolated context that excludes SessionStart `additionalContext`. Consequences are
+   folded into the Charter section, D5 and Verification: suppression in subagents is free, the
+   stop clause matters only for forks, and acceptance criterion 2 must be tested against a fork.
+3. **RESOLVED — `claude plugin eval` exists and is present on this host** (claude 2.1.278),
+   alongside `claude plugin validate`. Caveat folded into Verification: eval's canonical
+   "plugin fired" grader is `tool_used: Skill`, which this design never triggers.
+4. **The default budget of 2 per turn is falsified by measurement, not merely a guess.** The
+   `codex-engine` ledger on this host records 8, 4 and 12 runs on three consecutive days, with
+   the quota exhausted at run 23 and a reset roughly two days out. Ten to twelve deliberate runs
+   per day is the practical ceiling. At 2 fires per turn across a 20–50 turn session this design
+   would want 40–100 runs — four to ten times the entire daily budget, and it would starve the
+   explicit skills (`spec-review`, `plan-review`, `parallel-research`) that share the quota. The
+   qualitative consequence matters more than the arithmetic: usage limit stops being an
+   exceptional failure row and becomes the normal state, which hollows out D1. **D6 must be
+   re-decided before implementation.**
+5. **Per-turn budget accounting has no stated mechanism.** The spec says "per user turn" but
+   never says how Claude knows a turn began; self-counting from the transcript is unreliable and
+   becomes impossible after compaction, which is exactly when the budget matters most.
 
 ## Out of Scope
 
