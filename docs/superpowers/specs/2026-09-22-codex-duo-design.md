@@ -32,11 +32,11 @@ This is the plugin's first **always-on skill**; `CLAUDE.md` gains a category for
 | # | Decision | Rationale |
 |---|---|---|
 | D1 | Always-on via plugin `SessionStart` hook | A description-matched skill cannot be always-on. The hook also re-fires on `clear` and `compact`, so the persona survives compaction. |
-| D2 | Mode-dependent waiting: CONSULT synchronous, CHALLENGE asynchronous with a gate deadline | When Claude is stuck it has nothing better to do, and a late opinion is worthless. When Claude has a candidate it can proceed, and a late critique is still a cheap revision — provided it is collected before a named gate. |
-| D3 | Fixed gates **plus** observable triggers | Self-declared uncertainty is unreliable and easy to rationalise away. Fixed gates cannot be skipped; observable triggers catch real hesitation between gates. |
+| D2 | **One synchronous mode, two prompts** (CONSULT and CHALLENGE) | Originally specified as CONSULT-synchronous / CHALLENGE-asynchronous. Review falsified the asynchronous half: both CHALLENGE gates fired immediately before their own deadline, leaving no window to overlap, and G1 included `ExitPlanMode`, which ends the turn. The mode distinction bought nothing and cost a deadline table, an absolute collection rule, and an interrupt path. |
+| D3 | Fixed gates **plus one** observable trigger | Self-declared uncertainty is unreliable and easy to rationalise away, so fixed gates carry the weight. Of the five triggers originally specified, only T1 is genuinely detectable; the rest were self-assessment in disguise, which is the thing D3 exists to avoid. |
 | D4 | Named interlocutor with variable airtime | Agreement gets one line; disagreement is quoted in full. The user can address Codex directly. |
 | D5 | Suppressed in subagents, in read-only turns, on explicit off, and on same-question overlap | Prevents recursive Codex-on-Codex, budget burn, and noise on turns with nothing to scrutinise. |
-| D6 | Per-turn budget with an environment override | Matches the existing `FORTE_CODEX_MAX_EFFORT` convention. |
+| D6 | **Per-session** budget, injected by a `UserPromptSubmit` hook | A per-turn budget was falsified by measurement (see Unverified Assumptions #4) and had no implementable accounting mechanism. Session scope is the only order of magnitude the quota supports; the hook supplies the remaining count because the model cannot track it reliably across compaction. |
 | D7 | Session state file with persistent positions | Without memory the persona is a function call, not a persona. The state file is also what makes an unresolved objection impossible to quietly drop. |
 | D8 | State file lives **outside** the repository | This skill runs in every repository the user opens, including ones they do not own. It must leave no artifacts. |
 
@@ -45,8 +45,9 @@ This is the plugin's first **always-on skill**; `CLAUDE.md` gains a category for
 ### File layout
 
 ```
-hooks/hooks.json                  # NEW  SessionStart definition
+hooks/hooks.json                  # NEW  SessionStart + UserPromptSubmit definitions
 hooks/session-start               # NEW  extensionless, bash
+hooks/user-prompt-submit          # NEW  extensionless, bash — injects remaining budget
 hooks/run-hook.cmd                # NEW  Windows polyglot shim
 skills/codex-duo/SKILL.md         # NEW  full specification
 skills/codex-duo/CHARTER.md       # NEW  compact text injected every session
@@ -121,6 +122,25 @@ Implementation constraints:
 
 The script also prunes state directories older than 7 days (see State File).
 
+### UserPromptSubmit hook
+
+A second entry in the same `hooks.json`, with no matcher, running
+`hooks/user-prompt-submit`. It fires exactly once per user turn, reads the budget counter from
+the state directory, and injects one line:
+
+```
+[codex-duo] budget 1/3 used this session
+```
+
+This exists because **the model cannot reliably know how much budget is left.** Turn boundaries
+are not directly observable to it, and any count it holds in conversation context is destroyed
+by the compaction that re-injects the charter. The harness knows both, so the harness reports
+both. The counter itself is incremented by the skill when it fires, not by this hook.
+
+The script must be trivial: `UserPromptSubmit` carries a reduced 30s timeout, it runs on every
+single turn in every repository, and its output is one line. It exits 0 and emits nothing when
+the state directory does not exist.
+
 ### Charter / SKILL split
 
 `CHARTER.md` is injected into **every** session, so it is capped at **60 lines**. It
@@ -158,10 +178,12 @@ which the corrected matcher now also covers.
 Both modes use the canonical invocation from `codex-engine/REFERENCE.md`. No mechanics are
 restated in `SKILL.md`.
 
-| Mode | `{PREFIX}` | `{TIER}` | `{SCOPE}` |
+| Prompt | `{PREFIX}` | `{TIER}` | `{SCOPE}` |
 |---|---|---|---|
 | CONSULT | `duo-consult` | `light` | Paths Claude already located with Glob/Grep |
 | CHALLENGE | `duo-challenge` | `light` | Paths Claude already located with Glob/Grep |
+
+CONSULT and CHALLENGE are two prompts, not two execution modes. Both run synchronously.
 
 `light` for both, for two reasons. `codex-engine` states that a new call site takes the
 lighter tier and is raised only after a run comes back visibly under-reasoned. Separately,
@@ -186,11 +208,11 @@ defeats D1. See Unverified Assumptions #1.
 
 ### Fixed gates
 
-| | Gate | Fires at | Mode |
+| | Gate | Fires at | Prompt |
 |---|---|---|---|
 | **G1** | Direction gate | Immediately before presenting a design, plan or approach to the user (brainstorming design sections, writing-plans output, ExitPlanMode) | CHALLENGE |
 | **G2** | Commitment gate | Immediately before the **first** file modification of the task | CHALLENGE |
-| **G3** | Irreversibility gate | Immediately before an irreversible action: deletion, force push, outbound send or publish, schema change, breaking dependency upgrade | **CONSULT (synchronous)** |
+| **G3** | Irreversibility gate | Immediately before an irreversible action: deletion, force push, outbound send or publish, schema change, breaking dependency upgrade | CONSULT |
 
 **G2 fires only if the direction changed after G1.** If a plan was challenged at G1, approved,
 and is being implemented unchanged, G2 asks the same question twice. The test is the same one
@@ -198,26 +220,28 @@ and is being implemented unchanged, G2 asks the same question twice. The test is
 
 A "completion" gate is deliberately absent. `/code-review` and `simplify` own that ground.
 
-### Observable triggers
+### Observable trigger
 
-Stated as detectable facts, never as felt uncertainty.
+One, stated as a detectable fact rather than felt uncertainty.
 
-| | Detected fact | Mode |
+| | Detected fact | Prompt |
 |---|---|---|
 | **T1** | Two or more candidates remain and none can be eliminated | CONSULT |
-| **T2** | An ambiguous instruction was resolved by choosing one reading without asking | CHALLENGE |
-| **T3** | Behaviour is about to be asserted without `file:line` backing | **Read it first.** CONSULT only if reading does not settle it |
-| **T4** | A proposal contradicts an existing convention (`CLAUDE.md`, established pattern) | CHALLENGE |
-| **T5** | The same location has been edited three or more times without resolving the problem | CONSULT |
 
-T3's "read it first" is load-bearing. `trio-brainstorming` enforced the same rule as
-"anything you can verify by reading the repository is NOT a question". Without it the budget
-is consumed by lookups Claude could have done itself.
+Four triggers from the first draft were removed on review, for the same reason D3 exists.
+"An ambiguous instruction was resolved by choosing one reading" and "a proposal contradicts an
+existing convention" are self-assessments wearing the costume of observable facts — detecting
+them needs exactly the introspection D3 declared unreliable. "The same location has been edited
+three times" requires the model to count its own edits across a turn, which is the same problem.
+The fourth, "behaviour asserted without `file:line` backing", was never a trigger at all: its
+content is *read the file first*, so it belongs in Suppression, where it now sits and where
+`trio-brainstorming` had put the same rule.
 
 ### Suppression
 
 | Condition | Behaviour |
 |---|---|
+| Claude has not read what it could read | **Never fire on something a file answers.** Anything verifiable by reading the repository is not a question for Codex — Claude reads it. This is budget protection, and it is the single rule most likely to be rationalised away. |
 | Running as a subagent | Fully inert (charter stop clause) |
 | Read-only turn | Inert. Test: the turn involves no judgement, no proposal and no modification |
 | Explicit off | `FORTE_DUO=off`, or the user says to work without Codex — for the remainder of the session |
@@ -230,53 +254,62 @@ contexts.
 
 ### Budget
 
-- Default **2 fires per user turn**. **G3 is exempt** — a safety gate must not be silenced by
-  a budget.
+- Default **3 fires per session** — not per turn. **G3 is exempt**; a safety gate must not be
+  silenced by a budget.
+- The count lives in a file in the state directory. The skill increments it; the
+  `UserPromptSubmit` hook reports the remainder each turn. The model never maintains it in
+  conversation context, where compaction would destroy it.
 - `FORTE_DUO_BUDGET=N` overrides; `FORTE_DUO=off` disables. Same convention as
   `FORTE_CODEX_MAX_EFFORT`.
-- Contention order among **budgeted** fires: **G1 > T1/T5 > G2 > T2/T4**. Synchronous modes
-  win, because in those Claude is stopped. G3 sits outside this order entirely — being exempt,
-  it always fires and never displaces a budgeted one.
+- Contention order among **budgeted** fires: **G1 > T1 > G2**. G3 sits outside this order
+  entirely — being exempt, it always fires and never displaces a budgeted one.
 - On exhaustion, one line and silence:
-  `> 【Codex】budget reached (2/turn) — skipping this one`
+  `> 【Codex】session budget spent (3/3) — continuing alone`
 - Spend is recorded in the existing `codex-engine` ledger (`FORTE_CODEX_LEDGER`).
 
-## Execution Flows
+**Why three, and why per session.** The ledger on the development host records 8, 4 and 12 runs
+on three consecutive days, with the quota exhausted at the 23rd run and a reset roughly two days
+out. Ten to twelve deliberate runs per day is the practical ceiling, and that quota is shared
+with `spec-review`, `plan-review`, `parallel-research` and `codex-investigate`. A per-turn
+budget of 2, across a 20–50 turn session, would want 40–100 runs — four to ten times the entire
+daily allowance — and would starve the explicit skills. Three per session leaves room for the
+rest of the toolkit to keep working, which is the constraint that decides the number.
 
-### CONSULT (synchronous)
+## Execution Flow
 
-1. Evaluate firing, suppression, budget.
-2. **Before launching**, write the question and Claude's provisional leaning to state.
-3. Launch per `codex-engine` (`duo-consult`, `light`).
+One flow. The gate decides which prompt is used; nothing else differs.
+
+1. Evaluate firing, suppression, budget. Increment the budget counter.
+2. **Before launching**, write to state:
+   - CONSULT — the question and Claude's provisional leaning
+   - CHALLENGE — Claude's approach **in committed form**; that text is what gets critiqued
+3. Launch per `codex-engine` (`duo-consult` or `duo-challenge`, `light`, mandatory `{SCOPE}`).
 4. Display the resolved-configuration line.
-5. Wait: Monitor until-loop on `CODEX_DONE_MARKER`, 900s ceiling. Ask the user nothing while
-   waiting.
+5. Wait: Monitor until-loop on `CODEX_DONE_MARKER`, duo ceiling (Unverified Assumptions #1).
+   Ask the user nothing while waiting.
 6. Read `CODEX_FINAL_OUTPUT` line 1 to EOF. Append to ledger. Remove temp files.
-7. Record Codex's position in state. Present as `【Codex】`.
+7. Record Codex's position in state. Minor points are folded in silently; substantive
+   objections are presented as `【Codex】`.
 
-Step 2's ordering is mandatory. Writing Claude's position *after* reading Codex anchors it,
-and an anchored agreement carries no information. `trio-brainstorming` imposed the same
-ordering at both of its checkpoints.
+Step 2's ordering is mandatory. Writing Claude's position *after* reading Codex anchors it, and
+an anchored agreement carries no information. `trio-brainstorming` imposed the same ordering at
+both of its checkpoints.
 
-### CHALLENGE (asynchronous with a gate deadline)
+### Why there is no asynchronous mode
 
-1. Evaluate firing, suppression, budget.
-2. Write Claude's approach to state **in committed form** — that text is what gets critiqued.
-3. Launch per `codex-engine` (`duo-challenge`, `light`).
-4. Display the resolved-configuration line, then:
-   `> 【Codex】sent for scrutiny (deadline: {gate})`
-5. Claude continues working.
-6. **Collect before crossing the deadline:**
-   - G1 — before sending the presenting message
-   - G2 — before the first `Edit`/`Write`
-   - T2/T4 — before sending the turn's final response
-7. If the run has not finished at the deadline, **wait there** for the remainder of the
-   ceiling. Asynchronous means "make progress meanwhile", not "proceed without it".
-8. Read back. Minor points are folded in silently; substantive objections are presented as
-   `【Codex】`. Append to ledger. Remove temp files.
+The first draft ran CHALLENGE asynchronously, launching a detached run and collecting it before
+a named deadline. The launch mechanism is real — `codex-engine`'s `nohup … &` returns
+immediately — but the window was empty by construction. G1 fired "immediately before presenting"
+with the deadline "before sending the presenting message"; G2 fired "immediately before the
+first file modification" with the deadline "before the first `Edit`/`Write`". No work sat
+between fire and deadline, and the flow then mandated blocking for the remainder of the ceiling
+anyway. G1 additionally included `ExitPlanMode`, which ends the turn outright.
 
-**Absolute rule: a turn must not end with a CHALLENGE run uncollected.** Without this,
-asynchronous mode degrades into an alibi.
+Removing it deleted the deadline table, the absolute collection rule, the user-interrupt path,
+and the orphaned-run concern — with no change in observable behaviour, because the behaviour was
+already synchronous. If overlap is wanted later, it must be argued from a measured latency
+(Unverified Assumptions #1) and a gate that fires meaningfully earlier than its deadline, not
+from the mode distinction alone.
 
 ### Prompts
 
@@ -375,7 +408,7 @@ forte's own precedent requires a resolved-path check before any `rm -rf`.
 
 ```markdown
 # Codex Duo — session {id}
-> Revision: {N}   Budget: {n}/{cap} this turn
+> Revision: {N}   Budget: {n}/{cap} this session
 
 ## Standing Positions
 | ID | Question | Codex position | Claude position | Status |
@@ -437,7 +470,6 @@ Manufacturing consensus is forbidden. A split opinion is presented as split.
 | Other non-zero exit | Surface `CODEX_LOG` highlights; abandon **this fire only**. Retry at the next fire. |
 | 900s ceiling exceeded | `kill CODEX_PID`, continue, record `timeout` in state. |
 | Malformed output | Import what is readable, mark `(unstructured)`. |
-| User interrupts while a CHALLENGE is in flight | Deadline unchanged; collect at the next collection point. |
 | `CHARTER.md` unreadable | Hook emits nothing, exits 0. Session unaffected. |
 
 A timeout or failure is never read as agreement. Every one of these rows writes to state.
@@ -480,9 +512,10 @@ A timeout or failure is never read as agreement. Every one of these rows writes 
 2. No fire occurs inside a **fork**. Testing this against an ordinary subagent passes
    vacuously, because an ordinary subagent never receives the charter at all.
 3. `FORTE_DUO=off` silences the persona completely.
-4. The budget stops the third fire in a turn and prints one line.
+4. The budget stops the fourth fire in a session and prints one line. The
+   `UserPromptSubmit` line reports the correct remainder after a compaction.
 5. G3 produces a real synchronous wait.
-6. A turn does not end with a CHALLENGE run uncollected.
+6. No fire occurs on a question a file in the repository answers.
 
 ## Unverified Assumptions
 
@@ -503,18 +536,13 @@ Recorded rather than resolved; each is a task for the implementation plan.
 3. **RESOLVED — `claude plugin eval` exists and is present on this host** (claude 2.1.278),
    alongside `claude plugin validate`. Caveat folded into Verification: eval's canonical
    "plugin fired" grader is `tool_used: Skill`, which this design never triggers.
-4. **The default budget of 2 per turn is falsified by measurement, not merely a guess.** The
-   `codex-engine` ledger on this host records 8, 4 and 12 runs on three consecutive days, with
-   the quota exhausted at run 23 and a reset roughly two days out. Ten to twelve deliberate runs
-   per day is the practical ceiling. At 2 fires per turn across a 20–50 turn session this design
-   would want 40–100 runs — four to ten times the entire daily budget, and it would starve the
-   explicit skills (`spec-review`, `plan-review`, `parallel-research`) that share the quota. The
-   qualitative consequence matters more than the arithmetic: usage limit stops being an
-   exceptional failure row and becomes the normal state, which hollows out D1. **D6 must be
-   re-decided before implementation.**
-5. **Per-turn budget accounting has no stated mechanism.** The spec says "per user turn" but
-   never says how Claude knows a turn began; self-counting from the transcript is unreliable and
-   becomes impossible after compaction, which is exactly when the budget matters most.
+4. **RESOLVED — the per-turn budget was falsified by measurement and has been replaced.** The
+   ledger evidence and the resulting per-session figure are recorded under Budget. Three per
+   session is itself a first estimate and should be revisited once real usage data exists, but
+   it is now grounded in the measured quota rather than guessed.
+5. **RESOLVED — budget accounting now has a mechanism.** A `UserPromptSubmit` hook reports the
+   remainder each turn from a file, so the count survives compaction and does not depend on the
+   model observing turn boundaries.
 
 ## Out of Scope
 
