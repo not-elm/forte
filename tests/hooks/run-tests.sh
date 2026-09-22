@@ -55,5 +55,50 @@ OUT=$(printf '' \
 check "empty stdin is safe" "$OUT" "/tmp/forte-duo/unknown"
 
 echo
+echo "== session-start =="
+SS="${REPO_ROOT}/hooks/session-start"
+if [ -r "$SS" ]; then ok "session-start exists"; else bad "session-start exists"; fi
+
+FAKEBIN=$(mktemp -d); printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/codex"; chmod +x "$FAKEBIN/codex"
+SCRATCH=$(mktemp -d)
+
+OUT=$(printf '{"session_id":"s1","scratchpad_dir":"%s"}' "$SCRATCH" \
+  | PATH="$FAKEBIN:$PATH" bash "$SS" 2>/dev/null)
+contains "emits hookSpecificOutput" "$OUT" '"hookEventName": "SessionStart"'
+contains "substitutes state path" "$OUT" "$SCRATCH/forte-duo/DUO.md"
+case "$OUT" in *'{STATE_PATH}'*) bad "placeholder fully substituted" ;; *) ok "placeholder fully substituted" ;; esac
+if [ -d "$SCRATCH/forte-duo" ]; then ok "creates state dir"; else bad "creates state dir"; fi
+if command -v python3 >/dev/null 2>&1; then
+  if printf '%s' "$OUT" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; then
+    ok "emits valid JSON"; else bad "emits valid JSON"; fi
+else
+  ok "emits valid JSON (skipped: no python3)"
+fi
+
+# Keep coreutils on PATH so this isolates "codex is missing", not "dirname is missing".
+EMPTYBIN=$(mktemp -d)
+OUT=$(printf '{"session_id":"s2"}' \
+  | PATH="$EMPTYBIN:/usr/bin:/bin" bash "$SS" 2>/dev/null; printf 'RC=%s' "$?")
+check "silent when codex absent" "$OUT" "RC=0"
+
+# The prune must spare recent directories and must never follow symlinks.
+FAKETMP=$(mktemp -d)
+mkdir -p "$FAKETMP/forte-duo/recent"
+VICTIM=$(mktemp -d); printf 'keep me' > "$VICTIM/canary"
+ln -s "$VICTIM" "$FAKETMP/forte-duo/linked" 2>/dev/null || true
+SCRATCH2=$(mktemp -d)
+# CLAUDE_PLUGIN_DATA must be cleared: duo_fallback_root prefers it over TMPDIR, so leaving it
+# set would point the prune somewhere else entirely and this test would pass without testing.
+printf '{"session_id":"s3","scratchpad_dir":"%s"}' "$SCRATCH2" \
+  | PATH="$FAKEBIN:$PATH" CLAUDE_PLUGIN_DATA= TMPDIR="$FAKETMP" bash "$SS" >/dev/null 2>&1
+if [ -d "$FAKETMP/forte-duo/recent" ]; then ok "prune spares recent dirs"; else bad "prune spares recent dirs"; fi
+if [ -f "$VICTIM/canary" ]; then ok "prune does not follow symlinks"; else bad "prune does not follow symlinks"; fi
+rm -rf "$FAKETMP" "$VICTIM" "$SCRATCH2"
+
+rm -rf "$FAKEBIN" "$SCRATCH" "$EMPTYBIN"
+
+if [ -r "${REPO_ROOT}/hooks/run-hook.cmd" ]; then ok "run-hook.cmd exists"; else bad "run-hook.cmd exists"; fi
+
+echo
 printf 'passed %s, failed %s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
