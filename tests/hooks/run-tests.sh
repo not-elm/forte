@@ -135,5 +135,56 @@ check "silent when no counter" "$OUT" ""
 rm -rf "$SCRATCH"
 
 echo
+echo "== hooks.json =="
+HJ="${REPO_ROOT}/hooks/hooks.json"
+if [ -r "$HJ" ]; then ok "hooks.json exists"; else bad "hooks.json exists"; fi
+
+if command -v python3 >/dev/null 2>&1; then
+  PY=$(python3 - "$HJ" <<'PYEOF'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    print("parse=fail"); sys.exit(0)
+print("parse=ok")
+h = d.get("hooks", {})
+ss = h.get("SessionStart", [])
+ups = h.get("UserPromptSubmit", [])
+print("ss_matcher=%s" % (ss[0].get("matcher", "") if ss else "<none>"))
+print("ups_matcher=%s" % ("present" if (ups and "matcher" in ups[0]) else "absent"))
+for label, grps in (("ss", ss), ("ups", ups)):
+    for grp in grps:
+        for e in grp.get("hooks", []):
+            print("%s_entry=%s shell=%s async=%s" % (
+                label, e.get("command", ""), e.get("shell", ""), e.get("async", "")))
+PYEOF
+)
+  printf '%s\n' "$PY" | grep -qF 'parse=ok' \
+    && ok "hooks.json parses" || bad "hooks.json parses"
+  printf '%s\n' "$PY" | grep -qF 'ss_matcher=startup|resume|clear|compact|fork' \
+    && ok "SessionStart matcher carries all five values" || bad "SessionStart matcher carries all five values"
+  printf '%s\n' "$PY" | grep -qF 'ups_matcher=absent' \
+    && ok "UserPromptSubmit has no matcher" || bad "UserPromptSubmit has no matcher"
+  printf '%s\n' "$PY" | grep -F 'ss_entry=' | grep -qF 'run-hook.cmd" session-start' \
+    && ok "SessionStart routes through run-hook.cmd" || bad "SessionStart routes through run-hook.cmd"
+  printf '%s\n' "$PY" | grep -F 'ups_entry=' | grep -qF 'run-hook.cmd" user-prompt-submit' \
+    && ok "UserPromptSubmit routes through run-hook.cmd" || bad "UserPromptSubmit routes through run-hook.cmd"
+else
+  bad "hooks.json structural checks require python3"
+fi
+
+# Standing guard against the mode regression found in Task 3. core.fileMode=false means a
+# plain chmod never reaches the index, and a 100644 shim fails with EACCES on Linux/macOS
+# while passing every behavioural test on Windows.
+for f in session-start user-prompt-submit run-hook.cmd; do
+  MODE=$(cd "$REPO_ROOT" && git ls-files -s "hooks/$f" | awk '{print $1}')
+  if [ "$MODE" = "100755" ]; then ok "hooks/$f is 100755 in the index"
+  else bad "hooks/$f is 100755 in the index (is ${MODE:-absent})"; fi
+done
+MODE=$(cd "$REPO_ROOT" && git ls-files -s hooks/duo-lib | awk '{print $1}')
+if [ "$MODE" = "100644" ]; then ok "hooks/duo-lib stays 100644 (sourced, not executed)"
+else bad "hooks/duo-lib stays 100644 (is ${MODE:-absent})"; fi
+
+echo
 printf 'passed %s, failed %s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
