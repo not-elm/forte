@@ -52,7 +52,8 @@ and skip the fire. There is no inline fallback.
 
 **G2 fires only if the direction changed after G1.** If a plan was challenged at G1, approved,
 and is being implemented unchanged, G2 asks the same question twice. The test is the same one
-`trio-brainstorming` used: has anything material changed since the last Codex call.
+`trio-brainstorming` used before this skill replaced it: has anything material changed since the
+last Codex call.
 
 A "completion" gate is deliberately absent. `/code-review` and `simplify` own that ground.
 
@@ -138,8 +139,8 @@ locates one before firing or drops the grounding demand from that call.
    objections are presented as `【Codex】`.
 
 Step 2's ordering is mandatory. Writing Claude's position *after* reading Codex anchors it, and
-an anchored agreement carries no information. `trio-brainstorming` imposed the same ordering at
-both of its checkpoints.
+an anchored agreement carries no information. `trio-brainstorming`, which this skill replaces,
+imposed the same ordering at both of its checkpoints.
 
 ## Wait Ceiling
 
