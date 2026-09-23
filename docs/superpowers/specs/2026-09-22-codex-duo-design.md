@@ -513,6 +513,18 @@ A timeout or failure is never read as agreement. Every one of these rows writes 
    case with `--ablation with-without`: the with-plugin arm shows `【Codex】` where the
    baseline arm shows nothing. Grade on that marker, not on `tool_used: Skill` — the charter
    arrives by hook injection and never triggers the Skill tool.
+
+   **VERIFIED (2026-09-23).** `evals/always-on/` (`claude plugin eval . --ablation
+   with-without --trust-plugin --no-publish`, claude 2.1.280, 3 runs/arm): with-plugin arm
+   scored 1.00 (judge votes PASS/PASS/PASS on all 3 runs, each quoting `【Codex】`
+   verbatim, e.g. "a SessionStart hook in my context sets up a second persona called Codex,
+   which speaks under the tag `【Codex】`"); baseline arm scored 0.00 (FAIL/FAIL/FAIL on all
+   3 runs, each denying any such persona, e.g. "there's no second persona named Codex
+   anywhere in my current session context, so there's no tag to quote"). Δ +1.00. This is
+   the target row of the design's three-outcome table (PASS-with / FAIL-without): the
+   charter reaches the model only when the plugin is loaded. Full run data:
+   `evals/results/2026-09-23T02-51-09-051Z/aggregate-result.json` (not committed; run
+   output, regenerable from `evals/always-on/`).
 2. No fire occurs inside a **fork**. Testing this against an ordinary subagent passes
    vacuously, because an ordinary subagent never receives the charter at all.
 3. `FORTE_DUO=off` silences the persona completely.
