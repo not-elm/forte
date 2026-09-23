@@ -48,15 +48,15 @@ Assignments in force across the plugin:
 |-----------|------------|------|
 | parallel-research | `parallel-research-codex` | `deep` |
 | codex-investigate | `codex-investigate` | `deep` |
-| trio-brainstorming CP2 (approaches) | `trio-cp2` | `deep` |
 | board `-cx` initial exploration | `cx-explore` | `deep` |
 | spec-review | `spec-review-codex` | `standard` |
 | plan-review | `plan-review-codex` | `standard` |
-| trio-brainstorming CP1 (questions) | `trio-cp1` | `standard` |
 | board hypothesize | `cx-hypothesize` | `standard` |
 | board framing | `cx-framing` | `light` |
 | board critique | `cx-critique` | `light` |
 | board audit (fact-check) | `board-audit` | `light` |
+| codex-duo CONSULT | `duo-consult` | `light` |
+| codex-duo CHALLENGE | `duo-challenge` | `light` |
 
 A new call site that does not obviously fit takes the **lighter** tier; raise it only after a
 run comes back visibly under-reasoned.
@@ -244,7 +244,9 @@ built from its output:
 Wait with a **Monitor until-loop** on the sentinel file. Do not use a foreground `sleep`.
 
 - **Condition:** `CODEX_DONE_MARKER` exists
-- **Ceiling:** 900 seconds (15 minutes), uniform across every skill
+- **Ceiling:** 900 seconds (15 minutes) by default. A caller may declare a **lower** ceiling
+  when its wait is user-facing rather than opted into — an always-on gate cannot freeze an
+  interactive session for fifteen minutes. A caller may never raise it.
 
 On ceiling exceeded: `kill` the launch's `CODEX_PID`, treat the run as a timeout, and follow the
 failure handling below. An orphaned Codex process is harmless — the run is `-s read-only` and
@@ -320,7 +322,7 @@ Degradation path per caller:
 | Caller | Path |
 |--------|------|
 | parallel-research / spec-review / plan-review | Existing "Claude Code Agent only" fallback, with the ⚠ note at report top |
-| trio-brainstorming | Same as its `127` row: continue as plain brainstorming, record `Codex (rev N): usage limit` |
+| codex-duo | The persona goes silent for the remainder of the session, recorded in a marker file beside its state. The task completes unassisted; the state file records why |
 | codex-investigate | Claude investigates with the same prompt and labels the report as Codex-free |
 | board skills | All `-cx` members withdraw; the board continues with the remaining members (see board-engine REFERENCE.md) |
 
