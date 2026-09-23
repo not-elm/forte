@@ -36,7 +36,7 @@ This is the plugin's first **always-on skill**; `CLAUDE.md` gains a category for
 | D3 | Fixed gates **plus one** observable trigger | Self-declared uncertainty is unreliable and easy to rationalise away, so fixed gates carry the weight. Of the five triggers originally specified, only T1 is genuinely detectable; the rest were self-assessment in disguise, which is the thing D3 exists to avoid. |
 | D4 | Named interlocutor with variable airtime | Agreement gets one line; disagreement is quoted in full. The user can address Codex directly. |
 | D5 | Suppressed in subagents, in read-only turns, on explicit off, and on same-question overlap | Prevents recursive Codex-on-Codex, budget burn, and noise on turns with nothing to scrutinise. |
-| D6 | **Per-session** budget, injected by a `UserPromptSubmit` hook | A per-turn budget was falsified by measurement (see Unverified Assumptions #4) and had no implementable accounting mechanism. Session scope is the only order of magnitude the quota supports; the hook supplies the remaining count because the model cannot track it reliably across compaction. |
+| D6 | **Per-session** budget, injected by a `UserPromptSubmit` hook | A per-turn budget was falsified by measurement (see Unverified Assumptions #4) and had no implementable accounting mechanism. Session scope is the only order of magnitude the quota supports; the hook supplies the count used so far because the model cannot track it reliably across compaction. |
 | D7 | Session state file with persistent positions | Without memory the persona is a function call, not a persona. The state file is also what makes an unresolved objection impossible to quietly drop. |
 | D8 | State file lives **outside** the repository | This skill runs in every repository the user opens, including ones they do not own. It must leave no artifacts. |
 
@@ -257,8 +257,8 @@ contexts.
 - Default **3 fires per session** — not per turn. **G3 is exempt**; a safety gate must not be
   silenced by a budget.
 - The count lives in a file in the state directory. The skill increments it; the
-  `UserPromptSubmit` hook reports the remainder each turn. The model never maintains it in
-  conversation context, where compaction would destroy it.
+  `UserPromptSubmit` hook reports the count used so far each turn. The model never
+  maintains it in conversation context, where compaction would destroy it.
 - `FORTE_DUO_BUDGET=N` overrides; `FORTE_DUO=off` disables. Same convention as
   `FORTE_CODEX_MAX_EFFORT`.
 - Contention order among **budgeted** fires: **G1 > T1 > G2**. G3 sits outside this order
@@ -388,7 +388,16 @@ every time, and a critic that always finds something is noise rather than scruti
 
 The SessionStart hook reads `scratchpad_dir` and `session_id` from its stdin JSON, creates
 `{scratchpad_dir}/forte-duo/`, and substitutes the absolute path of `DUO.md` into the charter
-text it emits. Pre-2.1.257 clients fall back to `${TMPDIR:-/tmp}/forte-duo/{session_id}/`.
+text it emits. Pre-2.1.257 clients fall back to `$CLAUDE_PLUGIN_DATA/forte-duo/{session_id}/`,
+or to `${TMPDIR:-/tmp}/forte-duo/{session_id}/` when that variable is unset — the plugin's
+own data directory is preferred so that the prune never operates on shared ground.
+
+The hook also writes the directory it resolved into a pointer file,
+`<fallback root>/forte-duo/.session-{session_id}`, and `UserPromptSubmit` reads the state
+directory from there rather than re-deriving it. The pointer path depends only on values
+every hook event carries, so the two hooks cannot resolve different directories:
+`scratchpad_dir` is documented for SessionStart and is not guaranteed on every event, and a
+disagreement would disable the budget line with no symptom other than its absence.
 
 Never inside the repository. This skill runs everywhere, including repositories the user does
 not own, so it may not create paths, touch `.gitignore`, or write to `.git/info/exclude`.
@@ -399,8 +408,13 @@ synthesised, nothing is globbed, and there is no time window to tune. The earlie
 4-hour glob both mis-adopted (two sessions in one repository within four hours) and
 mis-rejected (a session longer than four hours).
 
-**Pruning:** the hook deletes `forte-duo` state directories older than 7 days. The delete MUST
-refuse to run when its root resolves to an empty or unset value, and MUST NOT follow symlinks.
+**Pruning:** the hook deletes state directories and session pointers older than 7 days from
+**the fallback root only** — `<fallback root>/forte-duo/` — and never from
+`{scratchpad_dir}/forte-duo/`. The harness owns the scratchpad and cleans it; deleting
+inside it would be `rm -rf` on someone else's ground. The consequence is deliberate: on a
+v2.1.257+ client, where state lives in the scratchpad, this prune has nothing to do.
+The delete MUST refuse to run when its root resolves to an empty or unset value, and MUST
+NOT follow symlinks.
 This guard is not optional: the prune runs at every session start in every repository, and
 forte's own precedent requires a resolved-path check before any `rm -rf`.
 
@@ -504,6 +518,11 @@ A timeout or failure is never read as agreement. Every one of these rows writes 
 - With `codex` absent from `PATH`, the script emits nothing and exits 0.
 - With `CHARTER.md` unreadable, the script emits nothing and exits 0.
 - The prune refuses to run when its root resolves to an empty value.
+- With `FORTE_DUO=off` in the environment, both hooks emit nothing and exit 0.
+- `FORTE_DUO_BUDGET=N` is reflected in the charter's stated cap, not only in the per-turn
+  line.
+- `UserPromptSubmit` finds the counter through the pointer even when its own stdin carries
+  no `scratchpad_dir`.
 - `CHARTER.md` is at most 60 lines.
 - `claude plugin validate --strict` passes.
 
@@ -529,7 +548,7 @@ A timeout or failure is never read as agreement. Every one of these rows writes 
    vacuously, because an ordinary subagent never receives the charter at all.
 3. `FORTE_DUO=off` silences the persona completely.
 4. The budget stops the fourth fire in a session and prints one line. The
-   `UserPromptSubmit` line reports the correct remainder after a compaction.
+   `UserPromptSubmit` line reports the correct used count after a compaction.
 5. G3 produces a real synchronous wait.
 6. No fire occurs on a question a file in the repository answers.
 
@@ -557,12 +576,18 @@ Recorded rather than resolved; each is a task for the implementation plan.
    session is itself a first estimate and should be revisited once real usage data exists, but
    it is now grounded in the measured quota rather than guessed.
 5. **RESOLVED — budget accounting now has a mechanism.** A `UserPromptSubmit` hook reports the
-   remainder each turn from a file, so the count survives compaction and does not depend on the
-   model observing turn boundaries.
+   count used so far each turn from a file, so the count survives compaction and does not
+   depend on the model observing turn boundaries.
 
 ## Out of Scope
 
-- Cross-session memory. State is session-scoped and pruned after 7 days.
+- Cross-session memory. State is session-scoped; what lands under the plugin's own
+  fallback root is pruned after 7 days, and what lands in the harness's scratchpad is the
+  harness's to clean.
 - Raising either mode above `light` tier. Revisit only after runs come back under-reasoned.
 - Any third persona, or Codex-to-Codex dialogue.
 - Changes to the existing Codex-based skills beyond the reference-table edits listed above.
+- A plugin-wide fix for working-directory-relative `Glob` resolution of
+  `codex-engine/REFERENCE.md`. Six sibling skills share the pattern; `codex-duo` works
+  around it locally with a skill-directory-relative fallback and records the rest as a
+  known limitation in its `SKILL.md`.

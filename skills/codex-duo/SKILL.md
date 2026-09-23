@@ -32,13 +32,28 @@ restated here.
 Before constructing any invocation:
 
 1. Use `Glob pattern="**/codex-engine/REFERENCE.md"` to locate the file
-2. Read it before constructing any invocation
+2. If the Glob returns nothing, read `../codex-engine/REFERENCE.md` relative to **this
+   skill's own directory**, which the Skill tool reports when it loads this file
+3. Read whichever resolution succeeded before constructing any invocation
 
-If not found, display:
+Only when both resolutions fail, display:
 
 `> Warning: codex-engine reference not found. Codex の相談をスキップします。`
 
 and skip the fire. There is no inline fallback.
+
+**Why step 2 exists.** `Glob` searches the working directory. This skill's premise is
+that it runs in every repository the user opens, and in every repository but forte's own
+checkout the plugin's `skills/` tree is not under the working directory — so a Glob miss
+is the normal case here, not the exception. Without the skill-directory resolution every
+fire outside forte would skip, and the persona would announce itself in every session and
+never be able to speak.
+
+**Known limitation.** Six sibling skills — `codex-investigate`, `parallel-research`,
+`plan-review`, `spec-review`, `team-composer` and `board-engine` — locate the same
+reference with the same working-directory-relative `Glob` and carry the same blind spot.
+For them a miss is an exception rather than the common case, so the second resolution step
+is applied here only; a plugin-wide fix is out of scope for this branch.
 
 ## When to Fire / When Not To
 
@@ -83,8 +98,8 @@ contexts.
 - Default **3 fires per session** — not per turn. **G3 is exempt**; a safety gate must not be
   silenced by a budget.
 - The count lives in a file in the state directory. The skill increments it; the
-  `UserPromptSubmit` hook reports the remainder each turn. The model never maintains it in
-  conversation context, where compaction would destroy it.
+  `UserPromptSubmit` hook reports the count used so far each turn. The model never
+  maintains it in conversation context, where compaction would destroy it.
 - `FORTE_DUO_BUDGET=N` overrides; `FORTE_DUO=off` disables. Same convention as
   `FORTE_CODEX_MAX_EFFORT`.
 - Contention order among **budgeted** fires: **G1 > T1 > G2**. G3 sits outside this order
@@ -126,7 +141,9 @@ demand `file:line` grounding — a direct contradiction, and the common case for
 on design questions where Claude has located no paths yet. If Claude has no scope to supply, it
 locates one before firing or drops the grounding demand from that call.
 
-1. Evaluate firing, suppression, budget. Increment the budget counter.
+1. Evaluate firing, suppression, budget. Increment the budget counter **unless the fire is
+   G3 or user-initiated** — both are budget-exempt, and a safety gate that spends budget
+   can silence itself.
 2. **Before launching**, write to state:
    - CONSULT — the question and Claude's provisional leaning
    - CHALLENGE — Claude's approach **in committed form**; that text is what gets critiqued
