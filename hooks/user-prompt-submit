@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# UserPromptSubmit hook. Reports remaining codex-duo budget once per turn.
+# The model cannot track this itself: compaction destroys any count it holds.
+# Must stay trivial -- this event carries a 30s timeout and fires on every turn.
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=/dev/null
+. "${SCRIPT_DIR}/duo-lib" || exit 0
+duo_read_stdin_json
+STATE_DIR="$(duo_state_dir)"
+[ -n "$STATE_DIR" ] || exit 0
+
+COUNTER="${STATE_DIR}/budget"
+[ -r "$COUNTER" ] || exit 0
+USED="$(cat "$COUNTER" 2>/dev/null || true)"
+case "$USED" in ''|*[!0-9]*) exit 0 ;; esac
+
+CAP="${FORTE_DUO_BUDGET:-3}"
+case "$CAP" in ''|*[!0-9]*) CAP=3 ;; esac
+
+printf '{\n  "hookSpecificOutput": {\n    "hookEventName": "UserPromptSubmit",\n    "additionalContext": "[codex-duo] budget %s/%s used this session"\n  }\n}\n' \
+  "$USED" "$CAP"
+exit 0

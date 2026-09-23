@@ -112,5 +112,28 @@ rm -rf "$FAKEBIN" "$SCRATCH" "$EMPTYBIN"
 if [ -r "${REPO_ROOT}/hooks/run-hook.cmd" ]; then ok "run-hook.cmd exists"; else bad "run-hook.cmd exists"; fi
 
 echo
+echo "== user-prompt-submit =="
+UPS="${REPO_ROOT}/hooks/user-prompt-submit"
+if [ -r "$UPS" ]; then ok "user-prompt-submit exists"; else bad "user-prompt-submit exists"; fi
+
+SCRATCH=$(mktemp -d); mkdir -p "$SCRATCH/forte-duo"; printf '1' > "$SCRATCH/forte-duo/budget"
+OUT=$(printf '{"session_id":"s1","scratchpad_dir":"%s"}' "$SCRATCH" | bash "$UPS" 2>/dev/null)
+contains "reports budget" "$OUT" "[codex-duo] budget 1/3 used this session"
+contains "is UserPromptSubmit event" "$OUT" '"hookEventName": "UserPromptSubmit"'
+
+OUT=$(printf '{"session_id":"s1","scratchpad_dir":"%s"}' "$SCRATCH" \
+  | FORTE_DUO_BUDGET=5 bash "$UPS" 2>/dev/null)
+contains "honours FORTE_DUO_BUDGET" "$OUT" "budget 1/5 used"
+
+printf 'garbage' > "$SCRATCH/forte-duo/budget"
+OUT=$(printf '{"session_id":"s1","scratchpad_dir":"%s"}' "$SCRATCH" | bash "$UPS" 2>/dev/null)
+check "silent on non-numeric counter" "$OUT" ""
+
+rm -f "$SCRATCH/forte-duo/budget"
+OUT=$(printf '{"session_id":"s1","scratchpad_dir":"%s"}' "$SCRATCH" | bash "$UPS" 2>/dev/null)
+check "silent when no counter" "$OUT" ""
+rm -rf "$SCRATCH"
+
+echo
 printf 'passed %s, failed %s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
