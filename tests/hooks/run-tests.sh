@@ -93,6 +93,18 @@ printf '{"session_id":"s3","scratchpad_dir":"%s"}' "$SCRATCH2" \
   | PATH="$FAKEBIN:$PATH" CLAUDE_PLUGIN_DATA= TMPDIR="$FAKETMP" bash "$SS" >/dev/null 2>&1
 if [ -d "$FAKETMP/forte-duo/recent" ]; then ok "prune spares recent dirs"; else bad "prune spares recent dirs"; fi
 if [ -f "$VICTIM/canary" ]; then ok "prune does not follow symlinks"; else bad "prune does not follow symlinks"; fi
+
+# Positive case. Without it, both assertions above would pass identically even if the prune's
+# find/rm clause never ran at all -- e.g. if PRUNE_ROOT resolution silently failed. `touch -t`
+# is POSIX; an inability to age the fixture is a real inability to test and must fail loudly.
+mkdir -p "$FAKETMP/forte-duo/stale"
+touch -t 202001010000 "$FAKETMP/forte-duo/stale"
+SCRATCH3=$(mktemp -d)
+printf '{"session_id":"s4","scratchpad_dir":"%s"}' "$SCRATCH3" \
+  | PATH="$FAKEBIN:$PATH" CLAUDE_PLUGIN_DATA= TMPDIR="$FAKETMP" bash "$SS" >/dev/null 2>&1
+if [ ! -d "$FAKETMP/forte-duo/stale" ]; then ok "prune removes dirs older than 7 days"; else bad "prune removes dirs older than 7 days"; fi
+rm -rf "$SCRATCH3"
+
 rm -rf "$FAKETMP" "$VICTIM" "$SCRATCH2"
 
 rm -rf "$FAKEBIN" "$SCRATCH" "$EMPTYBIN"

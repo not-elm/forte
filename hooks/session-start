@@ -21,6 +21,9 @@ STATE_PATH="${STATE_DIR}/DUO.md"
 
 # Prune state older than 7 days. Guarded: never run on an unresolved root.
 # -type d does not match symlinks, so symlinked directories are never followed.
+# Scope is deliberate: only the fallback root is pruned, never $scratchpad_dir/forte-duo.
+# The harness owns the scratchpad and cleans it; stale per-session directories accumulate
+# only under the fallback root, which is ours. We do not rm -rf inside someone else's tree.
 PRUNE_ROOT="$(duo_fallback_root)/forte-duo"
 case "$PRUNE_ROOT" in
   ""|"/"|"/forte-duo") : ;;
