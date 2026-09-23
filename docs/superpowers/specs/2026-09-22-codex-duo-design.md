@@ -482,9 +482,13 @@ A timeout or failure is never read as agreement. Every one of these rows writes 
   silent for the session; the task completes unassisted and the state file records why").
   Additionally: amend the Wait Protocol to accept a **caller-supplied ceiling** in place of the
   flat 900s, which was chosen for opt-in reviews and is unsuitable for an always-on gate.
-- `CLAUDE.md`: remove `trio-brainstorming` from the structure listing and the key-patterns
-  section; add `codex-duo`; add an **Always-on skills** category, since the existing five
-  (Codex-based, Agent Team, Orchestrator, Overlay, Local-runner) do not describe it.
+- `CLAUDE.md`: remove `trio-brainstorming` from the structure listing and from **both** places
+  it appears in the key-patterns section — the `Codex-based skills` member list and the
+  `Overlay skills` bullet, which then has no members left and is deleted. Add `codex-duo` to
+  the structure listing and to the `Codex-based skills` member list. Refresh that bullet's
+  "900s Monitor wait ceiling" wording, which the caller-supplied-ceiling amendment above makes
+  stale. Add an **Always-on skills** category, since the remaining four (Codex-based, Agent
+  Team, Orchestrator, Local-runner) do not describe it.
 - `.claude-plugin/plugin.json`: `1.43.0` → `1.44.0`.
 - `skills/trio-brainstorming/` deleted.
 
