@@ -1,0 +1,54 @@
+# Shared helpers for the codex-duo hooks. Sourced, not executed.
+# Every function here must be safe under `set -euo pipefail`.
+
+DUO_STDIN_JSON=""
+
+duo_read_stdin_json() {
+  DUO_STDIN_JSON="$(cat 2>/dev/null || true)"
+}
+
+# duo_json_str <key> — echoes the string value of a top-level key, or nothing.
+# One implementation on purpose. An earlier version forked on `jq` availability, and the two
+# branches disagreed on a payload carrying the same key twice at different depths. A single
+# path cannot drift from itself, and `sed` is the one that is present everywhere.
+duo_json_str() {
+  [ -n "$DUO_STDIN_JSON" ] || return 0
+  printf '%s' "$DUO_STDIN_JSON" \
+    | sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+    | head -1
+}
+
+# duo_fallback_root — used only when scratchpad_dir is absent. Prefers the plugin's own
+# data directory over the shared temp root, so the prune never operates on shared ground.
+duo_fallback_root() {
+  if [ -n "${CLAUDE_PLUGIN_DATA:-}" ]; then
+    printf '%s' "$CLAUDE_PLUGIN_DATA"
+  else
+    printf '%s' "${TMPDIR:-/tmp}"
+  fi
+}
+
+# duo_state_dir — echoes the absolute state directory. Never empty.
+duo_state_dir() {
+  local scratchpad session_id
+  scratchpad="$(duo_json_str scratchpad_dir)"
+  if [ -n "$scratchpad" ]; then
+    printf '%s/forte-duo' "$scratchpad"
+    return 0
+  fi
+  session_id="$(duo_json_str session_id)"
+  [ -n "$session_id" ] || session_id="unknown"
+  printf '%s/forte-duo/%s' "$(duo_fallback_root)" "$session_id"
+}
+
+# duo_pointer_path — where SessionStart records the state directory it resolved, so that
+# later events read it instead of re-deriving it. Depends only on values every hook event
+# carries: the plugin-owned fallback root and session_id. Deliberately NOT a function of
+# scratchpad_dir — if that field is present on one event and absent on another, two hooks
+# re-deriving the directory would disagree, and the disagreement would be silent.
+duo_pointer_path() {
+  local session_id
+  session_id="$(duo_json_str session_id)"
+  [ -n "$session_id" ] || session_id="unknown"
+  printf '%s/forte-duo/.session-%s' "$(duo_fallback_root)" "$session_id"
+}
