@@ -468,7 +468,7 @@ Manufacturing consensus is forbidden. A split opinion is presented as split.
 | `codex` absent | Handled at the hook, not here: `command -v codex` fails, no charter is emitted, and the persona is never introduced. There is no in-session 127 path. |
 | Usage limit | One line, with the reset time when the log carries one. **No further fires this session** — recorded in a marker file beside the state file, because a decision held only in conversation context does not survive the compaction that re-injects the charter. |
 | Other non-zero exit | Surface `CODEX_LOG` highlights; abandon **this fire only**. Retry at the next fire. |
-| 900s ceiling exceeded | `kill CODEX_PID`, continue, record `timeout` in state. |
+| Wait ceiling exceeded | `kill CODEX_PID`, continue, record `timeout` in state. The ceiling is the duo-specific one, not `codex-engine`'s inherited 900s — the value is stated once, in `SKILL.md`, so this row carries no number. |
 | Malformed output | Import what is readable, mark `(unstructured)`. |
 | `CHARTER.md` unreadable | Hook emits nothing, exits 0. Session unaffected. |
 
