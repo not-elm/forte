@@ -8,10 +8,9 @@ REM the Unix branch at the bottom instead.
 REM
 REM Usage: run-hook.cmd <script-name> [args...]
 
-if "%~1"=="" (
-    echo run-hook.cmd: missing script name >&2
-    exit /b 1
-)
+REM No script name means nothing to run. Exit 0 in silence like every other
+REM failure path here: a broken plugin must not break a session.
+if "%~1"=="" exit /b 0
 
 set "HOOK_DIR=%~dp0"
 
@@ -36,6 +35,9 @@ CMDBLOCK
 
 # Unix: run the named script directly
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-SCRIPT_NAME="$1"
+SCRIPT_NAME="${1:-}"
+# Mirror of the batch branch: no script name, nothing to run, exit 0 in silence.
+# Without this, `exec bash "${SCRIPT_DIR}/"` errors to stderr with a non-zero status.
+[ -n "$SCRIPT_NAME" ] || exit 0
 shift
 exec bash "${SCRIPT_DIR}/${SCRIPT_NAME}" "$@"

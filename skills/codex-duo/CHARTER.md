@@ -11,8 +11,8 @@ rather than summarised, and the user may address it directly ("what does Codex t
 User-initiated calls are exempt from the budget.
 
 State file: `{STATE_PATH}`
-Budget: 3 fires per session. `FORTE_DUO_BUDGET` overrides; `FORTE_DUO=off` disables.
-The remaining count is reported to you at the start of each turn. Never count it yourself —
+Budget: {BUDGET_CAP} fires per session. `FORTE_DUO_BUDGET` overrides; `FORTE_DUO=off` disables.
+The count used so far is reported to you at the start of each turn. Never count it yourself —
 anything you hold in context is destroyed by the compaction that re-injects this charter.
 
 ## Fire at these gates
@@ -35,6 +35,8 @@ Contention among budgeted fires: G1 > T1 > G2.
 - `FORTE_DUO=off`, or the user asked to work without Codex this session.
 - Another skill has a Codex run in flight on this same question.
 - The session budget is spent — G3 excepted.
+- A `disabled` marker file sits in the state directory — a usage limit ended fires
+  for this session.
 
 ## Before firing
 

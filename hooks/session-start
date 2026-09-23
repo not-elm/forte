@@ -3,6 +3,11 @@
 # Exits 0 and emits nothing on every failure path: a broken plugin must not break a session.
 set -uo pipefail
 
+# The kill switch, enforced before anything else happens. Only this process can see the
+# environment: instructing the model to honour FORTE_DUO enforces nothing, because the model
+# never sees the variable. If it is off, no charter, no state, no prune.
+[ "${FORTE_DUO:-}" = "off" ] && exit 0
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 CHARTER="${PLUGIN_ROOT}/skills/codex-duo/CHARTER.md"
@@ -19,6 +24,11 @@ STATE_DIR="$(duo_state_dir)"
 mkdir -p "$STATE_DIR" 2>/dev/null || true
 STATE_PATH="${STATE_DIR}/DUO.md"
 
+# The cap stated in the charter must be the cap the UserPromptSubmit hook denominates
+# against. Same override, same numeric guard, resolved in both places from the environment.
+BUDGET_CAP="${FORTE_DUO_BUDGET:-3}"
+case "$BUDGET_CAP" in ''|*[!0-9]*) BUDGET_CAP=3 ;; esac
+
 # Prune state older than 7 days. Guarded: never run on an unresolved root.
 # -type d does not match symlinks, so symlinked directories are never followed.
 # Scope is deliberate: only the fallback root is pruned, never $scratchpad_dir/forte-duo.
@@ -27,12 +37,31 @@ STATE_PATH="${STATE_DIR}/DUO.md"
 PRUNE_ROOT="$(duo_fallback_root)/forte-duo"
 case "$PRUNE_ROOT" in
   ""|"/"|"/forte-duo") : ;;
-  *) [ -d "$PRUNE_ROOT" ] && find "$PRUNE_ROOT" -mindepth 1 -maxdepth 1 -type d -mtime +7 \
-       -exec rm -rf {} + 2>/dev/null || true ;;
+  *)
+    if [ -d "$PRUNE_ROOT" ]; then
+      find "$PRUNE_ROOT" -mindepth 1 -maxdepth 1 -type d -mtime +7 \
+        -exec rm -rf {} + 2>/dev/null || true
+      # Pointer files are files, so the -type d clause above can never reach them.
+      find "$PRUNE_ROOT" -mindepth 1 -maxdepth 1 -type f -name '.session-*' -mtime +7 \
+        -exec rm -f {} + 2>/dev/null || true
+    fi
+    ;;
+esac
+
+# Hand the resolved state directory to the rest of this session's hook events. UserPromptSubmit
+# must not re-derive it: its payload is not guaranteed to carry scratchpad_dir, and a hook that
+# resolves a different directory reports "no fires yet" forever without ever saying why.
+# A failed write is not fatal -- the charter still goes out and the budget line falls back to
+# re-deriving the directory itself.
+POINTER="$(duo_pointer_path)"
+case "$PRUNE_ROOT" in
+  ""|"/"|"/forte-duo") : ;;
+  *) { mkdir -p "$PRUNE_ROOT" 2>/dev/null && printf '%s' "$STATE_DIR" > "$POINTER" 2>/dev/null; } || true ;;
 esac
 
 charter="$(cat "$CHARTER" 2>/dev/null)" || exit 0
 charter="${charter//\{STATE_PATH\}/$STATE_PATH}"
+charter="${charter//\{BUDGET_CAP\}/$BUDGET_CAP}"
 
 # Bash parameter substitution, one C-level pass each. Order matters: backslash first.
 escape_for_json() {

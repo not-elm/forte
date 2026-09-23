@@ -1,14 +1,28 @@
 #!/usr/bin/env bash
-# UserPromptSubmit hook. Reports remaining codex-duo budget once per turn.
+# UserPromptSubmit hook. Reports the codex-duo budget used so far, once per turn.
 # The model cannot track this itself: compaction destroys any count it holds.
 # Must stay trivial -- this event carries a 30s timeout and fires on every turn.
 set -uo pipefail
+
+# The kill switch, enforced before anything else happens. Only this process can see the
+# environment; see the same guard in session-start.
+[ "${FORTE_DUO:-}" = "off" ] && exit 0
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=/dev/null
 . "${SCRIPT_DIR}/duo-lib" || exit 0
 duo_read_stdin_json
-STATE_DIR="$(duo_state_dir)"
+
+# Prefer the directory SessionStart resolved and recorded. Re-deriving it here would silently
+# disagree whenever this event's payload omits a field SessionStart's payload carried, and the
+# symptom -- a budget line that never appears -- is indistinguishable from "no fires yet".
+# Re-derivation stays only as the path for a session whose SessionStart never wrote a pointer.
+STATE_DIR=""
+POINTER="$(duo_pointer_path)"
+if [ -r "$POINTER" ]; then
+  STATE_DIR="$(cat "$POINTER" 2>/dev/null || true)"
+fi
+[ -n "$STATE_DIR" ] || STATE_DIR="$(duo_state_dir)"
 [ -n "$STATE_DIR" ] || exit 0
 
 COUNTER="${STATE_DIR}/budget"
