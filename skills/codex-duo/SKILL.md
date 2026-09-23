@@ -105,7 +105,7 @@ contexts.
 - Contention order among **budgeted** fires: **G1 > T1 > G2**. G3 sits outside this order
   entirely — being exempt, it always fires and never displaces a budgeted one.
 - On exhaustion, one line and silence:
-  `> 【Codex】session budget spent (3/3) — continuing alone`
+  `> 【Codex】session budget spent ({n}/{cap}) — continuing alone`
 - Spend is recorded in the existing `codex-engine` ledger (`FORTE_CODEX_LEDGER`).
 
 **Why three, and why per session.** The ledger on the development host records 8, 4 and 12 runs

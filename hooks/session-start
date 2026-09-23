@@ -56,7 +56,7 @@ esac
 POINTER="$(duo_pointer_path)"
 case "$PRUNE_ROOT" in
   ""|"/"|"/forte-duo") : ;;
-  *) { mkdir -p "$PRUNE_ROOT" 2>/dev/null && printf '%s' "$STATE_DIR" > "$POINTER" 2>/dev/null; } || true ;;
+  *) { mkdir -p "$PRUNE_ROOT" && printf '%s' "$STATE_DIR" > "$POINTER"; } 2>/dev/null || true ;;
 esac
 
 charter="$(cat "$CHARTER" 2>/dev/null)" || exit 0

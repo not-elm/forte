@@ -264,7 +264,7 @@ contexts.
 - Contention order among **budgeted** fires: **G1 > T1 > G2**. G3 sits outside this order
   entirely — being exempt, it always fires and never displaces a budgeted one.
 - On exhaustion, one line and silence:
-  `> 【Codex】session budget spent (3/3) — continuing alone`
+  `> 【Codex】session budget spent ({n}/{cap}) — continuing alone`
 - Spend is recorded in the existing `codex-engine` ledger (`FORTE_CODEX_LEDGER`).
 
 **Why three, and why per session.** The ledger on the development host records 8, 4 and 12 runs
@@ -411,8 +411,10 @@ mis-rejected (a session longer than four hours).
 **Pruning:** the hook deletes state directories and session pointers older than 7 days from
 **the fallback root only** — `<fallback root>/forte-duo/` — and never from
 `{scratchpad_dir}/forte-duo/`. The harness owns the scratchpad and cleans it; deleting
-inside it would be `rm -rf` on someone else's ground. The consequence is deliberate: on a
-v2.1.257+ client, where state lives in the scratchpad, this prune has nothing to do.
+inside it would be `rm -rf` on someone else's ground. The consequence is deliberate: the prune skips the harness-owned scratchpad tree on
+purpose, and instead reaps stale session directories and stale pointer files under the
+plugin's own fallback root, which `hooks/session-start` writes a pointer file into on
+every session regardless of client version.
 The delete MUST refuse to run when its root resolves to an empty or unset value, and MUST
 NOT follow symlinks.
 This guard is not optional: the prune runs at every session start in every repository, and
