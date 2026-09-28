@@ -205,7 +205,7 @@ Launch both tools in **a single message with two tool calls**. Sequential calls 
 | Value | |
 |-------|---|
 | `{PREFIX}` | `spec-review-codex` |
-| `{TIER}` | `standard` — the target is already identified by the spec |
+| `{TIER}` | `thorough` — the target is already identified by the spec, and review depth is the product, so the effort configured in `~/.codex/config.toml` is used as-is |
 | `{SCOPE}` | The spec file path, plus any code paths the spec itself names |
 | `{prompt}` | `{codex_prompt}` built in Phase 3 |
 
@@ -379,7 +379,7 @@ Suggest next action:
 |------|--------|
 | Input | spec file paths (+ optional free text) (+ optional `--review-only` flag) |
 | Prompts | 4 fixed axes, same output format for both, evidence-gathering differs |
-| Launch | 1 message, 2 tool calls (Bash: codex-engine canonical invocation, `{PREFIX}` = `spec-review-codex`, `{TIER}` = `standard` + Agent), then the reference's wait protocol |
+| Launch | 1 message, 2 tool calls (Bash: codex-engine canonical invocation, `{PREFIX}` = `spec-review-codex`, `{TIER}` = `thorough` + Agent), then the reference's wait protocol |
 | Output | Synthesized 4-axis report in terminal (no file save) |
 | Update (Phase 7, default) | Filter findings → propose & display diff → **auto-apply** (no approval gate) → `Edit` tool applies |
 | Update with `--review-only` | Filter findings → propose diff → user approves Apply/Skip → `Edit` tool applies |

@@ -244,7 +244,7 @@ Launch both tools in **a single message with two tool calls**. Sequential calls 
 | Value | |
 |-------|---|
 | `{PREFIX}` | `plan-review-codex` |
-| `{TIER}` | `standard` — the target is already identified by the plan |
+| `{TIER}` | `thorough` — the target is already identified by the plan, and review depth is the product, so the effort configured in `~/.codex/config.toml` is used as-is |
 | `{SCOPE}` | The plan file path, plus any code paths the plan itself names |
 | `{prompt}` | `{codex_prompt}` built in Phase 3 |
 
@@ -434,7 +434,7 @@ Suggest next action:
 | Input | plan file path(s) (+ optional spec path) (+ optional free text) (+ optional `--review-only` flag) |
 | Pre-pass | grep plan for placeholder red flags + Interfaces lines → inject as verification candidates |
 | Prompts | 4 plan-edition axes, same output format for both, evidence-gathering differs |
-| Launch | 1 message, 2 tool calls (Bash: codex-engine canonical invocation, `{PREFIX}` = `plan-review-codex`, `{TIER}` = `standard` + Agent), then the reference's wait protocol |
+| Launch | 1 message, 2 tool calls (Bash: codex-engine canonical invocation, `{PREFIX}` = `plan-review-codex`, `{TIER}` = `thorough` + Agent), then the reference's wait protocol |
 | Output | Synthesized 4-axis report in terminal (no file save); editable vs report-only classification |
 | Update (Phase 7, default) | Filter editable findings → propose & display diff (Task N > Step M or section-heading anchors) → **auto-apply** (no approval gate) → `Edit` tool applies |
 | Update with `--review-only` | Filter editable findings → propose diff → user approves Apply/Skip → `Edit` tool applies |

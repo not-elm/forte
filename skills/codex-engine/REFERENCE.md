@@ -24,7 +24,7 @@ If the file is not found, display:
 |-------------|----------|---------|
 | `{PREFIX}` | yes | Temp-file namespace, unique per skill and phase (e.g. `parallel-research-codex`, `cx-critique`) |
 | `{prompt}` | yes | The constructed prompt. Skill-specific — this contract does not constrain its content |
-| `{TIER}` | yes | Workload class: `light`, `standard`, or `deep` (see below) |
+| `{TIER}` | yes | Workload class: `light`, `standard`, `thorough`, or `deep` (see below) |
 | `{SCOPE}` | no | Paths the caller already located with Glob/Grep, space-separated. Shapes the budget block |
 
 There are no other knobs. The model is never overridden, and reasoning effort is derived from
@@ -39,7 +39,8 @@ particular run deserves.
 | Tier | Use for | Target effort | Repository access |
 |------|---------|---------------|-------------------|
 | `light` | Verification and transcription-shaped work, where exploration is not the point — fact-checking claims, critiquing entries the prompt already carries | `low` | `{SCOPE}` plus files those paths explicitly cite (so a `file:line` claim stays verifiable); no searching or listing; project docs (`AGENTS.md`) not loaded |
-| `standard` | Judgment over an already-identified target — reviewing a spec or a plan, forming hypotheses on a stated topic | `medium` | Starts at `{SCOPE}`, may step outside to verify a reference |
+| `standard` | Judgment over an already-identified target — forming hypotheses on a stated topic | `medium` | Starts at `{SCOPE}`, may step outside to verify a reference |
+| `thorough` | Judgment over an already-identified target where reasoning depth is the product — reviewing a spec or a plan whose findings are applied to the file | Inherited (no override) | Same as `standard` |
 | `deep` | Exploration *is* the work — root-cause investigation, open research | Inherited (no override) | Unrestricted |
 
 Assignments in force across the plugin:
@@ -49,8 +50,8 @@ Assignments in force across the plugin:
 | parallel-research | `parallel-research-codex` | `deep` |
 | codex-investigate | `codex-investigate` | `deep` |
 | board `-cx` initial exploration | `cx-explore` | `deep` |
-| spec-review | `spec-review-codex` | `standard` |
-| plan-review | `plan-review-codex` | `standard` |
+| spec-review | `spec-review-codex` | `thorough` |
+| plan-review | `plan-review-codex` | `thorough` |
 | board hypothesize | `cx-hypothesize` | `standard` |
 | board framing | `cx-framing` | `light` |
 | board critique | `cx-critique` | `light` |
@@ -67,8 +68,8 @@ The user's `~/.codex/config.toml` is a **ceiling, not a floor**. The contract lo
 cheap workloads and otherwise stays out of the way:
 
 1. `WANT` = the lower of the tier target and `FORTE_CODEX_MAX_EFFORT` (a session-wide override
-   the user can export when they are close to their limit). Both unset (`deep`, no override)
-   means nothing is passed at all.
+   the user can export when they are close to their limit). Both unset (`thorough` or `deep`,
+   no override) means nothing is passed at all.
 2. If the user's configured effort is already at or below `WANT`, pass nothing.
 3. Otherwise pass `-c model_reasoning_effort="$WANT"`.
 
@@ -89,7 +90,7 @@ Codex runs **detached**. The Bash call returns immediately; completion is signal
 sentinel file carrying the exit code.
 
 ```bash
-TIER={TIER}                 # light | standard | deep
+TIER={TIER}                 # light | standard | thorough | deep
 SCOPE='{SCOPE}'             # empty string when the caller supplies none
 
 TMPFILE=$(mktemp /tmp/{PREFIX}-prompt-XXXXXX)
@@ -115,7 +116,7 @@ PROMPT_EOF
         echo '- Do not explore the repository beyond what this prompt already contains.'
       fi
       ;;
-    standard)
+    standard|thorough)
       if [ -n "$SCOPE" ]; then
         echo "- Start from these paths: $SCOPE"
         echo '- Step outside them only to verify something they reference.'
