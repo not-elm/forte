@@ -109,7 +109,10 @@ Additional Context:
 
 Before running Codex, display a brief status message to the user:
 
-> "Running Codex investigation — this typically takes 30-90 seconds..."
+> "Running Codex investigation — this typically takes 3-7 minutes..."
+
+The `deep` tier runs at the user's configured effort. Measured `deep` runs with the same
+configuration (parallel-research's Codex side, effort=high) took 170-400s, and up to ~560s.
 
 Run the canonical invocation from codex-engine REFERENCE.md with:
 

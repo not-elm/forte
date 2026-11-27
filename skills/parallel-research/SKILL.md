@@ -11,7 +11,7 @@ description: >
 
 Dispatch parallel investigations to Codex CLI (codebase-focused) and a Claude Code Agent (codebase + web), then synthesize a unified report in the terminal. Two AI perspectives on the same topic, combined into one coherent answer.
 
-Before dispatching, the skill checks the topic for ambiguity that only the user can resolve and asks once — a single AskUserQuestion round, skipped entirely when the topic is already unambiguous. Two investigations cost 3-5 minutes, so one question beats one wasted run; but asking about something the investigation itself would answer wastes the user's time instead.
+Before dispatching, the skill checks the topic for ambiguity that only the user can resolve and asks once — a single AskUserQuestion round, skipped entirely when the topic is already unambiguous. Two investigations typically cost 5-10 minutes, so one question beats one wasted run; but asking about something the investigation itself would answer wastes the user's time instead.
 
 **Prerequisite:** The `codex` CLI must be installed (`npm i -g @openai/codex`). If unavailable, fall back to Claude Code Agent results only.
 
@@ -170,16 +170,29 @@ Be concise — if a section has no findings, write "N/A".
 {clarified_constraints}
 
 ## Instructions
-Investigate this topic thoroughly. {category_specific_agent_instructions}
+{category_specific_agent_instructions}
 
 Report only what you find with evidence. Do not speculate.
+
+## Execution Budget
+- Start from what the topic names (files, diffs, PRs, URLs){agent_scope_clause}. Widen only to verify something those starting points reference.
+- Batch independent reads and searches into a single turn as parallel tool calls, rather than one call per turn.
+- Aim for about 25 tool calls. This is a soft target, not a hard cap: stop as soon as the questions the topic raises are answered with evidence.
+- If you stop with points still unverified, list them under Detailed findings marked "(unverified)" instead of continuing to dig.
+- Do not re-read a file you have already read.
 
 ## Output Format
 {shared_output_format}
 ```
 
+`{agent_scope_clause}` is `, plus these starting points: {SCOPE}` (the same paths passed to
+Codex in Phase 5), or empty when `{SCOPE}` is empty. Unlike Codex, the Agent gets no
+engine-appended budget, so this block is the only thing bounding its exploration.
+Measured runs without it made 30-100 tool calls, almost all one per turn, and finished after
+Codex in nearly every run.
+
 **Category-specific Agent instructions:**
-- **Code:** "Use Read, Grep, and Glob to investigate the codebase from a different angle than a pure code search. Look for architectural context, related tests, documentation, and usage patterns."
+- **Code:** "Use Read, Grep, and Glob to investigate the codebase from a different angle than a pure code search: architectural context, related tests, documentation, and usage patterns, as far as they bear on the topic."
 - **Knowledge:** "Use WebSearch and WebFetch to research this topic online (documentation, Stack Overflow, blog posts, RFCs). Also check the codebase with Read/Grep/Glob for related implementations."
 - **Mixed:** "Combine codebase investigation (Read/Grep/Glob) with web research (WebSearch/WebFetch) to build a complete picture."
 
@@ -188,7 +201,7 @@ Report only what you find with evidence. Do not speculate.
 Display a status message, then launch both investigations in a **single message** with two tool calls:
 
 **Status message (display before tool calls):**
-> "Codex と Claude Code Agent に並列で調査を依頼しています（3〜5分程度かかることがあります）..."
+> "Codex と Claude Code Agent に並列で調査を依頼しています（通常5〜10分ほどかかります）..."
 
 **Tool call 1 — Bash (Codex):** the canonical invocation from codex-engine REFERENCE.md with:
 
@@ -282,6 +295,7 @@ Skill-specific:
 
 - **Not launching both tools in the same message**: Codex Bash call and Agent call MUST be in a single message for parallel execution. Sequential calls defeat the purpose of this skill.
 - **Waiting on Codex before dispatching the Agent**: the detached Bash call returns immediately, so there is no reason to serialize. Dispatch both, then run the wait protocol once.
+- **Dropping the Agent's Execution Budget block**: it is part of the template, not decoration. Without it the Agent explores one tool call at a time until it runs out of ideas, and it usually becomes the slower of the two runs.
 - **Synthesizing from one side while the other is still running**: complete the wait protocol before Phase 6, or the report silently drops half its input.
 - **Asking clarification questions the investigation would answer**: "Which file implements the auth flow?" is the research, not a question for the user. Phase 2 exists for intent and constraints only.
 - **Asking when nothing is genuinely ambiguous**: an unnecessary question costs a full round trip before any work starts. No trigger match means skip, silently.

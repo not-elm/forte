@@ -267,13 +267,19 @@ Spend is invisible unless it is written down, and a board issues 20-30 runs. Aft
 **before** cleanup, append one line per run:
 
 ```bash
-USAGE=$(grep -iE 'token' <CODEX_LOG> | tail -1)
+USAGE=$(awk '
+  tolower($0) ~ /tokens used/ { if ($0 ~ /[0-9]/) { v=$0; want=0 } else want=1; next }
+  want { if ($0 ~ /^[[:space:]]*[0-9][0-9,]*[[:space:]]*$/) { gsub(/[[:space:]]/,""); v="tokens used: " $0 }; want=0 }
+  END { if (v != "") print v }
+' <CODEX_LOG>)
 printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S)" '{PREFIX}' '{TIER}' '<resolved effort>' \
   "${USAGE:-tokens n/a}" >> "${FORTE_CODEX_LEDGER:-/tmp/forte-codex-usage.log}"
 ```
 
-The token line's exact format is Codex's own and is not guaranteed; the `grep` is deliberately
-loose and `tokens n/a` is a normal outcome, never an error. A skill that issues many runs (any
+Current Codex prints the `tokens used` heading on its own line and the count on the next one
+(`84,282`). The `awk` takes the last such heading and returns the count from the heading's
+own line or the line after it. The format is Codex's own and is not guaranteed, so
+`tokens n/a` is a normal outcome, never an error. A skill that issues many runs (any
 board) reports the session total from this file when it concludes:
 `> Codex: 26 runs this session ({FORTE_CODEX_LEDGER})`.
 
